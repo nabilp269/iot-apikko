@@ -164,8 +164,10 @@ class MqttService {
   Future<void> disconnect() async {
     await _updatesSubscription?.cancel();
     _updatesSubscription = null;
-    _client?.disconnect();
+    final client = _client;
     _client = null;
+    client?.autoReconnect = false;
+    client?.disconnect();
     connectionState.value = MqttConnectionState.disconnected;
   }
 

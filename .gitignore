@@ -59,3 +59,5 @@ Thumbs.db
 .freebird/
 .kiro/
 .lean_ai/
+# Widget Preview related
+.widget_preview/

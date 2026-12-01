@@ -7,6 +7,7 @@ import '../models/sensor_data.dart';
 import 'sensor_detail_screen.dart';
 import '../app_theme.dart';
 import 'bluetooth_connection_sheet.dart';
+import '../services/bluetooth_connection_controller.dart';
 import '../services/mqtt_service.dart';
 import '../services/notification_store.dart';
 
@@ -37,35 +38,74 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
   bool _bluetoothConnected = false;
   bool _apiConnected = false;
   bool _mqttConnected = false;
+  late final BluetoothConnectionController _bluetoothController;
   final FlutterTts _tts = FlutterTts();
   bool _soundEnabled = false;
   bool _speakingWarning = false;
   String _lastAlarmState = 'Aman';
-  String? _apiError;
   final MqttService _mqtt = MqttService();
   StreamSubscription<MqttIncomingMessage>? _mqttSubscription;
   late final VoidCallback _mqttStateListener;
-  late final VoidCallback _mqttErrorListener;
   DateTime _lastPacketTime = DateTime.now();
 
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
 
   final List<double> _temperatureHistory = [
-    26.2, 26.4, 26.1, 26.7, 26.5, 26.8, 26.6, 26.9, 26.5, 26.7, 26.4, 26.5,
+    26.2,
+    26.4,
+    26.1,
+    26.7,
+    26.5,
+    26.8,
+    26.6,
+    26.9,
+    26.5,
+    26.7,
+    26.4,
+    26.5,
   ];
   final List<double> _waterHistory = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   final List<double> _gasHistory = [
-    145, 145, 145, 145, 145, 145, 145, 145, 145, 145, 145, 145,
+    145,
+    145,
+    145,
+    145,
+    145,
+    145,
+    145,
+    145,
+    145,
+    145,
+    145,
+    145,
   ];
   final List<double> _flameHistory = [
-    4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095,
+    4095,
+    4095,
+    4095,
+    4095,
+    4095,
+    4095,
+    4095,
+    4095,
+    4095,
+    4095,
+    4095,
+    4095,
   ];
   ValueNotifier<SensorData>? _detailSensorNotifier;
 
   @override
   void initState() {
     super.initState();
+    _bluetoothController = BluetoothConnectionController(
+      onSensorData: _applySensorData,
+      onConnectionChanged: (connected) {
+        if (!mounted) return;
+        setState(() => _bluetoothConnected = connected);
+      },
+    );
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
@@ -84,12 +124,7 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
         _apiConnected = _mqttConnected;
       });
     };
-    _mqttErrorListener = () {
-      if (!mounted) return;
-      setState(() => _apiError = _mqtt.error.value);
-    };
     _mqtt.connectionState.addListener(_mqttStateListener);
-    _mqtt.error.addListener(_mqttErrorListener);
     _mqttSubscription = _mqtt.messages.listen(_onMqttMessage);
     unawaited(_mqtt.connect());
   }
@@ -104,16 +139,13 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
       if (message.topic == MqttService.sensorTopic) {
         final nestedData = data['data'] ?? data['payload'];
         _applySensorData(
-          nestedData is Map
-              ? Map<String, dynamic>.from(nestedData)
-              : data,
+          nestedData is Map ? Map<String, dynamic>.from(nestedData) : data,
         );
       } else if (message.topic == MqttService.alertTopic) {
         _applyMqttAlert(data);
       }
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _apiError = 'Payload MQTT tidak valid: $error');
+      debugPrint('Payload MQTT tidak valid: $error');
     }
   }
 
@@ -131,8 +163,12 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
     setState(() {
       if (status.isNotEmpty) _esp32Status = status;
     });
-    if (message.isNotEmpty && (status.contains('BAHAYA') || status.contains('WASPADA'))) {
-      _showAlertBanner(message, status.contains('BAHAYA') ? 'Bahaya' : 'Waspada');
+    if (message.isNotEmpty &&
+        (status.contains('BAHAYA') || status.contains('WASPADA'))) {
+      _showAlertBanner(
+        message,
+        status.contains('BAHAYA') ? 'Bahaya' : 'Waspada',
+      );
     }
   }
 
@@ -159,10 +195,16 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
   }
 
   String _getOverallSystemStatus() {
-    if (_flameStatus() == 'Bahaya' || _gasStatus() == 'Bahaya' || _waterStatus() == 'Bahaya' || _temperatureStatus() == 'Bahaya') {
+    if (_flameStatus() == 'Bahaya' ||
+        _gasStatus() == 'Bahaya' ||
+        _waterStatus() == 'Bahaya' ||
+        _temperatureStatus() == 'Bahaya') {
       return 'Bahaya';
     }
-    if (_flameStatus() == 'Waspada' || _gasStatus() == 'Waspada' || _waterStatus() == 'Waspada' || _temperatureStatus() == 'Waspada') {
+    if (_flameStatus() == 'Waspada' ||
+        _gasStatus() == 'Waspada' ||
+        _waterStatus() == 'Waspada' ||
+        _temperatureStatus() == 'Waspada') {
       return 'Waspada';
     }
     return 'Optimal';
@@ -203,8 +245,8 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
     final value = sensor == 'gas'
         ? _gas
         : sensor == 'api'
-            ? _flameValue
-            : _water;
+        ? _flameValue
+        : _water;
     _showAlertBanner(message, level);
     NotificationStore.add(
       sensor: sensor,
@@ -248,7 +290,10 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
           actions: [
             TextButton(
               onPressed: messenger.hideCurrentMaterialBanner,
-              child: const Text('Tutup', style: TextStyle(color: Colors.black87)),
+              child: const Text(
+                'Tutup',
+                style: TextStyle(color: Colors.black87),
+              ),
             ),
           ],
         ),
@@ -277,10 +322,10 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
   void dispose() {
     _pulseController.dispose();
     _mqtt.connectionState.removeListener(_mqttStateListener);
-    _mqtt.error.removeListener(_mqttErrorListener);
     unawaited(_mqttSubscription?.cancel());
     unawaited(_mqtt.dispose());
     unawaited(_tts.stop());
+    unawaited(_bluetoothController.close());
     _detailSensorNotifier?.dispose();
     super.dispose();
   }
@@ -303,14 +348,21 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (_apiError != null && !_mqttConnected) _buildErrorCard(isDark),
+                  if (!_mqttConnected &&
+                      !_bluetoothConnected &&
+                      _mqtt.connectionState.value ==
+                          MqttConnectionState.disconnected)
+                    _buildConnectionPromptBanner(),
                   _buildHeroOverview(context, isDark),
                   const SizedBox(height: 24),
                   _buildSectionHeader('STATUS SENSOR LIVE', Icons.sensors),
                   const SizedBox(height: 14),
                   _buildSensorGrid(context, isDark),
                   const SizedBox(height: 28),
-                  _buildSectionHeader('TREN TELEMETRI REAL-TIME', Icons.show_chart),
+                  _buildSectionHeader(
+                    'TREN TELEMETRI REAL-TIME',
+                    Icons.show_chart,
+                  ),
                   const SizedBox(height: 14),
                   _buildChartCard(context, isDark),
                   const SizedBox(height: 28),
@@ -328,6 +380,13 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
   }
 
   PreferredSizeWidget _buildModernAppBar(BuildContext context, bool isDark) {
+    final connectionIsActive = _mqttConnected || _bluetoothConnected;
+    final connectionLabel = _bluetoothConnected
+        ? 'Bluetooth aktif'
+        : _mqttConnected
+        ? 'MQTT Live Stream'
+        : 'Broker Offline';
+
     return AppBar(
       backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
       elevation: 0,
@@ -344,7 +403,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
               color: Colors.white,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                color: isDark
+                    ? const Color(0xFF334155)
+                    : const Color(0xFFE2E8F0),
               ),
               boxShadow: [
                 BoxShadow(
@@ -389,14 +450,16 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                       width: 7,
                       height: 7,
                       decoration: BoxDecoration(
-                        color: _mqttConnected ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                        color: connectionIsActive
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFFEF4444),
                         shape: BoxShape.circle,
                       ),
                     ),
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    _mqttConnected ? 'MQTT Live Stream' : 'Broker Offline',
+                    connectionLabel,
                     style: TextStyle(
                       color: isDark ? Colors.white60 : Colors.black45,
                       fontSize: 11,
@@ -414,7 +477,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
           tooltip: 'Koneksi Bluetooth ESP32',
           icon: Icon(
             _bluetoothConnected ? Icons.bluetooth_connected : Icons.bluetooth,
-            color: _bluetoothConnected ? const Color(0xFF10B981) : (isDark ? Colors.white70 : Colors.black54),
+            color: _bluetoothConnected
+                ? const Color(0xFF10B981)
+                : (isDark ? Colors.white70 : Colors.black54),
           ),
           onPressed: _openBluetooth,
         ),
@@ -449,54 +514,78 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
     );
   }
 
-  Widget _buildErrorCard(bool isDark) {
+  Widget _buildConnectionPromptBanner() {
     return Container(
       margin: const EdgeInsets.only(bottom: 20),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF451A03) : const Color(0xFFFEF2F2),
+        color: const Color(0xFFFFF4CC),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: const Color(0xFFEF4444).withOpacity(0.3),
-        ),
+        border: Border.all(color: const Color(0xFFE8C75A)),
       ),
       child: Row(
         children: [
-          const Icon(Icons.cloud_off, color: Color(0xFFEF4444), size: 24),
+          const Icon(Icons.sensors_off, color: Color(0xFF8A6D1D), size: 24),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Koneksi MQTT Terputus',
+                  'Belum terhubung ke sensor',
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 13,
-                    color: Color(0xFFDC2626),
+                    color: Colors.black87,
                   ),
                 ),
-                Text(
-                  _apiError ?? 'Pastikan Mosquitto dan skrip bridge aktif.',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? Colors.white70 : const Color(0xFF7F1D1D),
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                const Text(
+                  'Silahkan pilih metode koneksi',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF756B4A)),
                 ),
               ],
             ),
           ),
-          TextButton.icon(
-            onPressed: () => unawaited(_mqtt.connect()),
-            icon: const Icon(Icons.refresh, size: 16),
-            label: const Text('Konek Ulang', style: TextStyle(fontSize: 12)),
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFFDC2626),
-            ),
+          const SizedBox(width: 8),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildConnectionOption(
+                label: 'MQTT',
+                icon: Icons.wifi,
+                onPressed: _requestMqttConnection,
+              ),
+              const SizedBox(height: 6),
+              _buildConnectionOption(
+                label: 'Bluetooth',
+                icon: Icons.bluetooth,
+                onPressed: _openBluetooth,
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildConnectionOption({
+    required String label,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) {
+    return SizedBox(
+      width: 104,
+      height: 36,
+      child: FilledButton.tonalIcon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 16),
+        label: Text(label, style: const TextStyle(fontSize: 11)),
+        style: FilledButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          backgroundColor: const Color(0xFFFFE082),
+          foregroundColor: const Color(0xFF6D5313),
+          visualDensity: VisualDensity.compact,
+        ),
       ),
     );
   }
@@ -505,6 +594,16 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
     final overall = _getOverallSystemStatus();
     final isDanger = overall == 'Bahaya';
     final isWarning = overall == 'Waspada';
+    final transportIcon = _bluetoothConnected
+        ? Icons.bluetooth_connected
+        : _mqttConnected
+        ? Icons.wifi
+        : Icons.wifi_off;
+    final transportLabel = _bluetoothConnected
+        ? 'BLUETOOTH'
+        : _mqttConnected
+        ? 'MQTT AKTIF'
+        : 'OFFLINE';
 
     final Color statusColor = isDanger
         ? const Color(0xFFEF4444)
@@ -533,13 +632,16 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final statusChips = Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white.withOpacity(0.15),
                       borderRadius: BorderRadius.circular(20),
@@ -547,14 +649,10 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          _mqttConnected ? Icons.wifi : Icons.wifi_off,
-                          color: Colors.white,
-                          size: 14,
-                        ),
+                        Icon(transportIcon, color: Colors.white, size: 14),
                         const SizedBox(width: 6),
                         Text(
-                          _mqttConnected ? 'MQTT AKTIF' : 'OFFLINE',
+                          transportLabel,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 11,
@@ -566,10 +664,16 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                   ),
                   const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: statusColor.withOpacity(0.25),
-                      border: Border.all(color: statusColor.withOpacity(0.6), width: 1),
+                      border: Border.all(
+                        color: statusColor.withOpacity(0.6),
+                        width: 1,
+                      ),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
@@ -582,16 +686,32 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                     ),
                   ),
                 ],
-              ),
-              Text(
+              );
+              final serverLabel = Text(
                 'ESP32 Server Node',
                 style: TextStyle(
                   color: Colors.white.withOpacity(0.7),
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                 ),
-              ),
-            ],
+              );
+
+              if (constraints.maxWidth < 500) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    statusChips,
+                    const SizedBox(height: 8),
+                    serverLabel,
+                  ],
+                );
+              }
+
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [statusChips, serverLabel],
+              );
+            },
           ),
           const SizedBox(height: 18),
           const Text(
@@ -622,13 +742,21 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildQuickMetric('Suhu', '${_temp.toStringAsFixed(1)}°C', Icons.thermostat),
+                _buildQuickMetric(
+                  'Suhu',
+                  '${_temp.toStringAsFixed(1)}°C',
+                  Icons.thermostat,
+                ),
                 _buildDivider(),
                 _buildQuickMetric('Gas MQ-2', '$_gas PPM', Icons.air),
                 _buildDivider(),
                 _buildQuickMetric('Level Air', '$_water ADC', Icons.water_drop),
                 _buildDivider(),
-                _buildQuickMetric('Api', _flame ? 'ADA' : 'AMAN', Icons.local_fire_department),
+                _buildQuickMetric(
+                  'Api',
+                  _flame ? 'ADA' : 'AMAN',
+                  Icons.local_fire_department,
+                ),
               ],
             ),
           ),
@@ -648,7 +776,10 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(color: Colors.white.withOpacity(0.75), fontSize: 11),
+              style: TextStyle(
+                color: Colors.white.withOpacity(0.75),
+                fontSize: 11,
+              ),
             ),
           ],
         ),
@@ -694,7 +825,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
             value: '$_water ADC',
             subtitle: _waterStatus() == 'Bahaya'
                 ? 'Air Terdeteksi Tinggi!'
-                : (_waterStatus() == 'Waspada' ? 'Waspada Ada Air' : 'Kering Normal (<10)'),
+                : (_waterStatus() == 'Waspada'
+                      ? 'Waspada Ada Air'
+                      : 'Kering Normal (<10)'),
             status: _waterStatus(),
             accentColor: const Color(0xFF06B6D4),
             icon: Icons.water_drop_rounded,
@@ -706,7 +839,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
             value: '$_gas PPM',
             subtitle: _gasStatus() == 'Bahaya'
                 ? 'Gas Sangat Pekat!'
-                : (_gasStatus() == 'Waspada' ? 'Gas Meningkat' : 'Batas Aman: 600 PPM'),
+                : (_gasStatus() == 'Waspada'
+                      ? 'Gas Meningkat'
+                      : 'Batas Aman: 600 PPM'),
             status: _gasStatus(),
             accentColor: const Color(0xFF10B981),
             icon: Icons.air_rounded,
@@ -717,7 +852,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
             title: 'Deteksi Api',
             value: _flameStatus() == 'Bahaya'
                 ? 'API TERDETEKSI'
-                : (_flameStatus() == 'Waspada' ? 'WASPADA API' : 'TIDAK ADA API'),
+                : (_flameStatus() == 'Waspada'
+                      ? 'WASPADA API'
+                      : 'TIDAK ADA API'),
             subtitle: 'Nilai ADC: $_flameValue',
             status: _flameStatus(),
             accentColor: const Color(0xFFEF4444),
@@ -730,10 +867,12 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
         if (isNarrow) {
           return Column(
             children: cards
-                .map((c) => Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: c,
-                    ))
+                .map(
+                  (c) => Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: c,
+                  ),
+                )
                 .toList(),
           );
         }
@@ -781,12 +920,14 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
     final Color cardBg = isBahaya
         ? (isDark ? const Color(0xFF450A0A) : const Color(0xFFFEF2F2))
         : (isWaspada
-            ? (isDark ? const Color(0xFF451A03) : const Color(0xFFFFFBEB))
-            : (isDark ? const Color(0xFF1E293B) : Colors.white));
+              ? (isDark ? const Color(0xFF451A03) : const Color(0xFFFFFBEB))
+              : (isDark ? const Color(0xFF1E293B) : Colors.white));
 
     final Color borderColor = isBahaya
         ? const Color(0xFFEF4444)
-        : (isWaspada ? const Color(0xFFF59E0B) : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)));
+        : (isWaspada
+              ? const Color(0xFFF59E0B)
+              : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)));
 
     return Material(
       color: Colors.transparent,
@@ -828,7 +969,10 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                     child: Icon(icon, color: accentColor, size: 24),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: statusColor.withOpacity(0.14),
                       borderRadius: BorderRadius.circular(12),
@@ -862,7 +1006,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
               Text(
                 title,
                 style: TextStyle(
-                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                  color: isDark
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF64748B),
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -881,7 +1027,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
               Text(
                 subtitle,
                 style: TextStyle(
-                  color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                  color: isDark
+                      ? const Color(0xFF64748B)
+                      : const Color(0xFF94A3B8),
                   fontSize: 11,
                 ),
               ),
@@ -891,7 +1039,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                 child: LinearProgressIndicator(
                   value: progress,
                   minHeight: 5,
-                  backgroundColor: isDark ? Colors.white10 : Colors.black.withOpacity(0.06),
+                  backgroundColor: isDark
+                      ? Colors.white10
+                      : Colors.black.withOpacity(0.06),
                   valueColor: AlwaysStoppedAnimation<Color>(statusColor),
                 ),
               ),
@@ -922,14 +1072,15 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final chartTitle = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'Riwayat Suhu & Level Air',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
@@ -941,19 +1092,38 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                     '12 Pembacaan Terakhir',
                     style: TextStyle(
                       fontSize: 12,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                      color: isDark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B),
                     ),
                   ),
                 ],
-              ),
-              Row(
+              );
+              final chartLegend = Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   _buildLegendItem('Suhu (°C)', const Color(0xFF3B82F6)),
                   const SizedBox(width: 14),
                   _buildLegendItem('Air (ADC)', const Color(0xFF06B6D4)),
                 ],
-              ),
-            ],
+              );
+
+              if (constraints.maxWidth < 560) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    chartTitle,
+                    const SizedBox(height: 12),
+                    chartLegend,
+                  ],
+                );
+              }
+
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [chartTitle, chartLegend],
+              );
+            },
           ),
           const SizedBox(height: 22),
           SizedBox(
@@ -976,7 +1146,9 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                 '-${(5 - i) * 2}m',
                 style: TextStyle(
                   fontSize: 11,
-                  color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                  color: isDark
+                      ? const Color(0xFF64748B)
+                      : const Color(0xFF94A3B8),
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -1041,38 +1213,57 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: _alarmOn ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  color: _alarmOn
+                      ? const Color(0xFF10B981)
+                      : const Color(0xFFEF4444),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: _buildInteractiveControlTile(
-                  title: 'Alarm / Buzzer Suara',
-                  subtitle: _alarmOn ? 'Suara peringatan aktif' : 'Dinonaktifkan',
-                  icon: _alarmOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
-                  activeColor: const Color(0xFF3B82F6),
-                  value: _alarmOn,
-                  onChanged: _setAlarmEnabled,
-                  isDark: isDark,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _buildInteractiveControlTile(
-                  title: 'Exhaust Fan Ventilasi',
-                  subtitle: _fanOn ? 'Kipas menyala (manual)' : 'Standby otomatis',
-                  icon: Icons.wind_power_rounded,
-                  activeColor: const Color(0xFF10B981),
-                  value: _fanOn,
-                  onChanged: (v) => setState(() => _fanOn = v),
-                  isDark: isDark,
-                ),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final alarmControl = _buildInteractiveControlTile(
+                title: 'Alarm / Buzzer Suara',
+                subtitle: _alarmOn ? 'Suara peringatan aktif' : 'Dinonaktifkan',
+                icon: _alarmOn
+                    ? Icons.volume_up_rounded
+                    : Icons.volume_off_rounded,
+                activeColor: const Color(0xFF3B82F6),
+                value: _alarmOn,
+                onChanged: _setAlarmEnabled,
+                isDark: isDark,
+              );
+              final fanControl = _buildInteractiveControlTile(
+                title: 'Exhaust Fan Ventilasi',
+                subtitle: _fanOn
+                    ? 'Kipas menyala (manual)'
+                    : 'Standby otomatis',
+                icon: Icons.wind_power_rounded,
+                activeColor: const Color(0xFF10B981),
+                value: _fanOn,
+                onChanged: (value) => setState(() => _fanOn = value),
+                isDark: isDark,
+              );
+
+              if (constraints.maxWidth < 620) {
+                return Column(
+                  children: [
+                    alarmControl,
+                    const SizedBox(height: 10),
+                    fanControl,
+                  ],
+                );
+              }
+
+              return Row(
+                children: [
+                  Expanded(child: alarmControl),
+                  const SizedBox(width: 14),
+                  Expanded(child: fanControl),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -1089,25 +1280,35 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
     required bool isDark,
   }) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: value ? activeColor.withOpacity(0.5) : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+          color: value
+              ? activeColor.withOpacity(0.5)
+              : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
         ),
       ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: value ? activeColor.withOpacity(0.15) : (isDark ? Colors.white10 : Colors.black.withOpacity(0.05)),
+              color: value
+                  ? activeColor.withOpacity(0.15)
+                  : (isDark ? Colors.white10 : Colors.black.withOpacity(0.05)),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, color: value ? activeColor : (isDark ? Colors.white60 : Colors.black45), size: 22),
+            child: Icon(
+              icon,
+              color: value
+                  ? activeColor
+                  : (isDark ? Colors.white60 : Colors.black45),
+              size: 20,
+            ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1120,37 +1321,135 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
                     fontWeight: FontWeight.bold,
                     color: isDark ? Colors.white : const Color(0xFF0F172A),
                   ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
+                const SizedBox(height: 2),
                 Text(
                   subtitle,
                   style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                    fontSize: 10,
+                    color: isDark
+                        ? const Color(0xFF94A3B8)
+                        : const Color(0xFF64748B),
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
           ),
-          Switch(
-            value: value,
-            onChanged: onChanged,
-            activeColor: activeColor,
+          Switch(value: value, onChanged: onChanged, activeColor: activeColor),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openBluetooth() async {
+    if (_mqtt.isConnected) {
+      final shouldDisconnect = await _confirmTransportSwitch(
+        message: 'Putuskan koneksi MQTT untuk menggunakan koneksi Bluetooth?',
+      );
+      if (!shouldDisconnect || !mounted) return;
+    }
+
+    if (_mqtt.connectionState.value != MqttConnectionState.disconnected) {
+      await _mqtt.disconnect();
+      if (!mounted) return;
+    }
+    if (_mqtt.connectionState.value != MqttConnectionState.disconnected) {
+      _showConnectionMessage('Koneksi MQTT belum berhasil diputuskan.');
+      return;
+    }
+
+    _showBluetoothSheet();
+  }
+
+  Future<void> _requestMqttConnection() async {
+    if (_bluetoothController.isConnecting) {
+      _showConnectionMessage(
+        'Tunggu sampai proses koneksi Bluetooth selesai terlebih dahulu.',
+      );
+      return;
+    }
+
+    if (_bluetoothController.connectedDevice != null) {
+      final shouldDisconnect = await _confirmTransportSwitch(
+        message: 'Putuskan koneksi Bluetooth untuk menggunakan MQTT?',
+      );
+      if (!shouldDisconnect || !mounted) return;
+
+      await _bluetoothController.disconnect();
+      if (!mounted) return;
+      if (_bluetoothController.connectedDevice != null) {
+        _showConnectionMessage(
+          _bluetoothController.error ??
+              'Koneksi Bluetooth belum berhasil diputuskan.',
+        );
+        return;
+      }
+    }
+
+    await _mqtt.connect();
+    if (!mounted || _mqtt.isConnected) return;
+
+    await showDialog<void>(
+      barrierDismissible: false,
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('MQTT sedang offline'),
+        content: const Text(
+          'Koneksi MQTT sedang offline, silahkan pindah ke bluetooth.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('OK'),
           ),
         ],
       ),
     );
   }
 
-  void _openBluetooth() {
+  Future<bool> _confirmTransportSwitch({required String message}) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Ganti koneksi?'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batalkan'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Putuskan'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  void _showConnectionMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _showBluetoothSheet() {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => BluetoothConnectionSheet(
-        onConnectionChanged: (connected) =>
-            setState(() => _bluetoothConnected = connected),
-        onSensorData: _applySensorData,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
+      clipBehavior: Clip.antiAlias,
+      builder: (_) =>
+          BluetoothConnectionSheet(controller: _bluetoothController),
     );
   }
 
@@ -1180,21 +1479,22 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
     final temperature = _asNum(
       data['temperature_c'] ?? data['temperature'] ?? data['temp'],
     )?.toDouble();
-    final gas = _asNum(data['gas_raw'] ?? data['mq2_value'] ?? data['gas'])
-        ?.toInt();
+    final gas = _asNum(
+      data['gas_raw'] ?? data['mq2_value'] ?? data['gas'],
+    )?.toInt();
     final rawFlame =
         data['flame_detected'] ?? data['flame'] ?? data['fire'] ?? data['api'];
     final flame = _asBool(rawFlame);
-    final flameValue = _asNum(data['flame_value'] ??
-            data['flame_raw'] ??
-            data['flame_adc'])
-        ?.toInt();
-    final water = _asNum(data['water_value'] ??
-            data['water_raw'] ??
-            data['water'] ??
-            data['level_air'] ??
-            data['water_level'])
-        ?.toInt();
+    final flameValue = _asNum(
+      data['flame_value'] ?? data['flame_raw'] ?? data['flame_adc'],
+    )?.toInt();
+    final water = _asNum(
+      data['water_value'] ??
+          data['water_raw'] ??
+          data['water'] ??
+          data['level_air'] ??
+          data['water_level'],
+    )?.toInt();
     final esp32Status = (data['status'] ?? '').toString().toUpperCase();
     if (!mounted) return;
     setState(() {
@@ -1265,58 +1565,58 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
     final SensorType type = isTemperature
         ? SensorType.temperature
         : isFlame
-            ? SensorType.flame
-            : isWater
-                ? SensorType.humidity
-                : SensorType.gas;
+        ? SensorType.flame
+        : isWater
+        ? SensorType.humidity
+        : SensorType.gas;
 
     final double value = isTemperature
         ? _temp
         : isFlame
-            ? _flameValue.toDouble()
-            : isWater
-                ? _water.toDouble()
-                : _gas.toDouble();
+        ? _flameValue.toDouble()
+        : isWater
+        ? _water.toDouble()
+        : _gas.toDouble();
 
     final String unit = isTemperature
         ? '°C'
         : isFlame
-            ? 'ADC'
-            : isWater
-                ? 'ADC'
-                : 'PPM';
+        ? 'ADC'
+        : isWater
+        ? 'ADC'
+        : 'PPM';
 
     final statusText = isTemperature
         ? _temperatureStatus()
         : isFlame
-            ? _flameStatus()
-            : isWater
-                ? _waterStatus()
-                : _gasStatus();
+        ? _flameStatus()
+        : isWater
+        ? _waterStatus()
+        : _gasStatus();
 
     final history = isTemperature
         ? _temperatureHistory
         : isWater
-            ? _waterHistory
-            : isFlame
-                ? _flameHistory
-                : _gasHistory;
+        ? _waterHistory
+        : isFlame
+        ? _flameHistory
+        : _gasHistory;
 
     final dangerThreshold = isTemperature
         ? 32.0
         : isFlame
-            ? _flameDangerThreshold.toDouble()
-            : isWater
-                ? _waterDangerThreshold.toDouble()
-                : _gasDangerThreshold.toDouble();
+        ? _flameDangerThreshold.toDouble()
+        : isWater
+        ? _waterDangerThreshold.toDouble()
+        : _gasDangerThreshold.toDouble();
 
     final warningThreshold = isTemperature
         ? 27.0
         : isFlame
-            ? _flameWarningThreshold.toDouble()
-            : isWater
-                ? _waterWarningThreshold.toDouble()
-                : _gasWarningThreshold.toDouble();
+        ? _flameWarningThreshold.toDouble()
+        : isWater
+        ? _waterWarningThreshold.toDouble()
+        : _gasWarningThreshold.toDouble();
 
     return SensorData(
       id: title,
@@ -1326,8 +1626,8 @@ class _MonitoringHomeScreenState extends State<MonitoringHomeScreen>
       status: statusText == 'Bahaya'
           ? SensorStatus.danger
           : statusText == 'Waspada'
-              ? SensorStatus.warning
-              : SensorStatus.normal,
+          ? SensorStatus.warning
+          : SensorStatus.normal,
       type: type,
       lastUpdate: DateTime.now(),
       location: 'Ruang Server',
@@ -1379,7 +1679,14 @@ class _SmoothChartPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
-    _drawSmoothArea(canvas, size, temperature, const Color(0xFF3B82F6), 15.0, 40.0);
+    _drawSmoothArea(
+      canvas,
+      size,
+      temperature,
+      const Color(0xFF3B82F6),
+      15.0,
+      40.0,
+    );
     _drawSmoothArea(canvas, size, water, const Color(0xFF06B6D4), 0.0, 50.0);
   }
 
